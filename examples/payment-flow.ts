@@ -13,6 +13,7 @@ const money = (amount: number): string => amount.toFixed(2);
 function fixedContext(): BillingContext {
   const ids = ['pay-0001-aaaa', 'pay-0002-bbbb', 'pay-0003-cccc'];
   let next = 0;
+
   return {
     now: () => new Date('2026-12-02T09:00:00.000Z'),
     newId: () => ids[next++] ?? 'pay-overflow',
@@ -52,6 +53,7 @@ const payments = [
   { amount: 750, method: PaymentMethod.BankTransfer },
 ];
 let current = invoice;
+
 for (const { amount, method } of payments) {
   const result = processPayment(current, amount, method, context);
   const receipt = generateReceipt(result.payment, result.invoice);
@@ -64,6 +66,7 @@ for (const { amount, method } of payments) {
 }
 
 console.log('\nScenario 3: rejected input');
+
 try {
   processPayment(invoice, -5, PaymentMethod.Cash, context);
 } catch (error) {

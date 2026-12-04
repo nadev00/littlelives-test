@@ -14,32 +14,39 @@ const defaultContext: BillingContext = {
   newId: () => randomUUID(),
 };
 
+interface PaymentDetails {
+  invoice: Invoice;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  context: BillingContext;
+}
+
 function assertInvoiceAcceptsPayment(invoice: Invoice): void {
   if (invoice.status === InvoiceStatus.Paid || invoice.status === InvoiceStatus.Overpaid) {
-    fail(
-      BillingErrorCode.InvoiceAlreadySettled,
-      'invoice status',
-      'must allow further payments',
-      invoice.status,
-    );
+    fail({
+      code: BillingErrorCode.InvoiceAlreadySettled,
+      field: 'invoice status',
+      expectation: 'must allow further payments',
+      value: invoice.status,
+    });
   }
 }
 
-function createPayment(
-  invoice: Invoice,
-  amount: number,
-  paymentMethod: PaymentMethod,
-  context: BillingContext,
-): Payment {
+function createPayment({ invoice, amount, paymentMethod, context }: PaymentDetails): Payment {
   const id = context.newId();
   const paymentDate = new Date(context.now());
+
   return {
     id,
     invoiceId: invoice.id,
     paymentMethod,
     amount,
     paymentDate,
-    referenceNumber: formatDatedReference(PAYMENT_REFERENCE_PREFIX, paymentDate, id),
+    referenceNumber: formatDatedReference({
+      prefix: PAYMENT_REFERENCE_PREFIX,
+      date: paymentDate,
+      id,
+    }),
     status: PaymentStatus.Completed,
   };
 }
@@ -65,8 +72,9 @@ export function processPayment(
   assertPaymentMethod(paymentMethod);
   assertInvoiceAcceptsPayment(invoice);
   const outstandingCents = toCents(invoice.outstandingAmount) - toCents(paymentAmount);
+
   return {
-    payment: createPayment(invoice, paymentAmount, paymentMethod, context),
+    payment: createPayment({ invoice, amount: paymentAmount, paymentMethod, context }),
     invoice: applyPaymentToInvoice(invoice, outstandingCents),
     overpaidAmount: fromCents(Math.max(0, -outstandingCents)),
   };

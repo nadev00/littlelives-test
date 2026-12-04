@@ -207,6 +207,7 @@ describe('generateReceipt', () => {
         PaymentMethod.Cash,
         contextWithId('p-1'),
       );
+
       return { payment: result.payment, invoice: result.invoice };
     }
 

@@ -32,5 +32,6 @@ export function calculateTaxCents(lineCents: number, taxRate: number): number {
   const product = lineCents * Math.round(taxRate * RATE_SCALE);
   const remainder = product % RATE_SCALE;
   const roundedDown = (product - remainder) / RATE_SCALE;
+
   return remainder >= HALF_RATE_SCALE ? roundedDown + 1 : roundedDown;
 }

@@ -8,48 +8,54 @@ import { assertPaymentAmount, fail } from './validation.ts';
 const RECEIPT_ID_PREFIX = 'receipt-';
 const RECEIPT_NUMBER_PREFIX = 'RCP';
 
+interface Allocation {
+  items: InvoiceItem[];
+  paidBeforeCents: number;
+  paymentCents: number;
+}
+
 function toLineCents(item: InvoiceItem): number {
   return toCents(item.lineTotal) + toCents(item.taxAmount);
 }
 
 function assertPaymentBelongsToInvoice(payment: Payment, invoice: Invoice): void {
   if (payment.invoiceId !== invoice.id) {
-    fail(
-      BillingErrorCode.PaymentInvoiceMismatch,
-      'payment invoiceId',
-      `must match the invoice id ${invoice.id}`,
-      payment.invoiceId,
-    );
+    fail({
+      code: BillingErrorCode.PaymentInvoiceMismatch,
+      field: 'payment invoiceId',
+      expectation: `must match the invoice id ${invoice.id}`,
+      value: payment.invoiceId,
+    });
   }
 }
 
 function findPaidBeforeCents(payment: Payment, invoice: Invoice): number {
   const totalCents = toCents(invoice.totalAmount);
   const paidBeforeCents = totalCents - toCents(invoice.outstandingAmount) - toCents(payment.amount);
+
   if (paidBeforeCents < 0 || paidBeforeCents >= totalCents) {
-    fail(
-      BillingErrorCode.PaymentInvoiceMismatch,
-      'payment amount',
-      `does not fit the invoice state, the amount paid before it would be ${fromCents(paidBeforeCents)}`,
-      payment.amount,
-    );
+    fail({
+      code: BillingErrorCode.PaymentInvoiceMismatch,
+      field: 'payment amount',
+      expectation: `does not fit the invoice state, the amount paid before it would be ${fromCents(paidBeforeCents)}`,
+      value: payment.amount,
+    });
   }
+
   return paidBeforeCents;
 }
 
-function allocatePayment(
-  items: InvoiceItem[],
-  paidBeforeCents: number,
-  paymentCents: number,
-): ReceiptItem[] {
+function allocatePayment({ items, paidBeforeCents, paymentCents }: Allocation): ReceiptItem[] {
   let unassignedPaidBefore = paidBeforeCents;
   let unassignedPayment = paymentCents;
+
   return items.map((item) => {
     const lineCents = toLineCents(item);
     const receivedBeforeCents = Math.min(lineCents, unassignedPaidBefore);
     unassignedPaidBefore -= receivedBeforeCents;
     const appliedCents = Math.min(lineCents - receivedBeforeCents, unassignedPayment);
     unassignedPayment -= appliedCents;
+
     return {
       invoiceItemId: item.id,
       description: item.description,
@@ -64,15 +70,20 @@ export function generateReceipt(payment: Payment, invoice: Invoice): Receipt {
   assertConsistentInvoice(invoice);
   assertPaymentAmount(payment.amount);
   assertPaymentBelongsToInvoice(payment, invoice);
-  const items = allocatePayment(
-    invoice.items,
-    findPaidBeforeCents(payment, invoice),
-    toCents(payment.amount),
-  );
+  const items = allocatePayment({
+    items: invoice.items,
+    paidBeforeCents: findPaidBeforeCents(payment, invoice),
+    paymentCents: toCents(payment.amount),
+  });
+
   return {
     id: `${RECEIPT_ID_PREFIX}${payment.id}`,
     paymentId: payment.id,
-    receiptNumber: formatDatedReference(RECEIPT_NUMBER_PREFIX, payment.paymentDate, payment.id),
+    receiptNumber: formatDatedReference({
+      prefix: RECEIPT_NUMBER_PREFIX,
+      date: payment.paymentDate,
+      id: payment.id,
+    }),
     receiptDate: new Date(payment.paymentDate),
     totalPaid: payment.amount,
     remainingBalance: invoice.outstandingAmount,

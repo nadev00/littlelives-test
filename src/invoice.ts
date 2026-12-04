@@ -25,16 +25,20 @@ import {
   isNonEmptyArray,
 } from './validation.ts';
 
-const STORED_AMOUNT = 'must be a non-negative amount within range with at most two decimals';
-
 export function deriveInvoiceStatus(totalCents: number, outstandingCents: number): InvoiceStatus {
   if (outstandingCents < 0) {
     return InvoiceStatus.Overpaid;
   }
+
   if (outstandingCents === 0) {
     return InvoiceStatus.Paid;
   }
-  return outstandingCents === totalCents ? InvoiceStatus.Pending : InvoiceStatus.PartiallyPaid;
+
+  if (outstandingCents === totalCents) {
+    return InvoiceStatus.Pending;
+  }
+
+  return InvoiceStatus.PartiallyPaid;
 }
 
 function buildInvoiceItem(item: InvoiceItemInput, taxRate: number): InvoiceItem {
@@ -42,6 +46,7 @@ function buildInvoiceItem(item: InvoiceItemInput, taxRate: number): InvoiceItem 
   assertUnitPrice(item.unitPrice);
   const lineCents = item.quantity * toCents(item.unitPrice);
   assertWithinRange(lineCents, 'lineTotal');
+
   return {
     id: item.id,
     description: item.description,
@@ -60,6 +65,7 @@ export function calculateInvoiceTotal(items: InvoiceItemInput[], taxRate: number
   const subtotalCents = sumInCents(lines.map((line) => line.lineTotal));
   const totalTaxCents = sumInCents(lines.map((line) => line.taxAmount));
   assertWithinRange(subtotalCents + totalTaxCents, 'totalAmount');
+
   return {
     items: lines,
     subtotal: fromCents(subtotalCents),
@@ -71,6 +77,7 @@ export function calculateInvoiceTotal(items: InvoiceItemInput[], taxRate: number
 export function createInvoice(details: InvoiceDetails): Invoice {
   const totals = calculateInvoiceTotal(details.items, details.taxRate);
   const totalCents = toCents(totals.totalAmount);
+
   return {
     id: details.id,
     invoiceNumber: details.invoiceNumber,
@@ -83,62 +90,85 @@ export function createInvoice(details: InvoiceDetails): Invoice {
   };
 }
 
-function assertStoredAmount(amount: number, field: string): void {
-  const isValid =
+function isStoredAmount(amount: number): boolean {
+  return (
     Number.isFinite(amount) &&
     amount >= 0 &&
     hasAtMostTwoDecimals(amount) &&
-    isWithinCap(toCents(amount));
-  if (!isValid) {
-    fail(BillingErrorCode.InvalidInvoice, field, STORED_AMOUNT, amount);
+    isWithinCap(toCents(amount))
+  );
+}
+
+function assertStoredAmount(amount: number, field: string): void {
+  if (!isStoredAmount(amount)) {
+    fail({
+      code: BillingErrorCode.InvalidInvoice,
+      field,
+      expectation: 'must be a non-negative amount within range with at most two decimals',
+      value: amount,
+    });
   }
 }
 
 function assertInvoiceLines(items: InvoiceItem[]): void {
   if (!isNonEmptyArray(items)) {
-    fail(BillingErrorCode.InvalidInvoice, 'items', 'must be a non-empty array', items);
+    fail({
+      code: BillingErrorCode.InvalidInvoice,
+      field: 'items',
+      expectation: 'must be a non-empty array',
+      value: items,
+    });
   }
+
   items.forEach((item, index) => {
     assertStoredAmount(item.lineTotal, `items[${index}].lineTotal`);
     assertStoredAmount(item.taxAmount, `items[${index}].taxAmount`);
   });
 }
 
-function assertOutstandingAmount(invoice: Invoice): void {
-  const { outstandingAmount, totalAmount } = invoice;
-  const isValid =
+function isOutstandingAmountOf({ outstandingAmount, totalAmount }: Invoice): boolean {
+  return (
     Number.isFinite(outstandingAmount) &&
     hasAtMostTwoDecimals(outstandingAmount) &&
     isWithinCap(toCents(outstandingAmount)) &&
-    toCents(outstandingAmount) <= toCents(totalAmount);
-  if (!isValid) {
-    fail(
-      BillingErrorCode.InvalidInvoice,
-      'outstandingAmount',
-      'must be a number within range with at most two decimals, not above totalAmount',
-      outstandingAmount,
-    );
+    toCents(outstandingAmount) <= toCents(totalAmount)
+  );
+}
+
+function assertOutstandingAmount(invoice: Invoice): void {
+  if (!isOutstandingAmountOf(invoice)) {
+    fail({
+      code: BillingErrorCode.InvalidInvoice,
+      field: 'outstandingAmount',
+      expectation: 'must be a number within range with at most two decimals, not above totalAmount',
+      value: invoice.outstandingAmount,
+    });
   }
 }
 
-function assertLinesAddUp(invoice: Invoice): void {
+function assertLinesAddUpToTotalAmount(invoice: Invoice): void {
   const linesCents = sumInCents(invoice.items.flatMap((item) => [item.lineTotal, item.taxAmount]));
+
   if (linesCents !== toCents(invoice.totalAmount)) {
-    fail(
-      BillingErrorCode.InvalidInvoice,
-      'totalAmount',
-      `must equal the sum of its lines ${fromCents(linesCents)}`,
-      invoice.totalAmount,
-    );
+    fail({
+      code: BillingErrorCode.InvalidInvoice,
+      field: 'totalAmount',
+      expectation: `must equal the sum of its lines ${fromCents(linesCents)}`,
+      value: invoice.totalAmount,
+    });
   }
+}
+
+function assertLineTaxesAddUpToTotalTax(invoice: Invoice): void {
   const taxCents = sumInCents(invoice.items.map((item) => item.taxAmount));
+
   if (taxCents !== toCents(invoice.totalTax)) {
-    fail(
-      BillingErrorCode.InvalidInvoice,
-      'totalTax',
-      `must equal the sum of its line taxes ${fromCents(taxCents)}`,
-      invoice.totalTax,
-    );
+    fail({
+      code: BillingErrorCode.InvalidInvoice,
+      field: 'totalTax',
+      expectation: `must equal the sum of its line taxes ${fromCents(taxCents)}`,
+      value: invoice.totalTax,
+    });
   }
 }
 
@@ -147,8 +177,14 @@ function assertStatusMatchesAmounts(invoice: Invoice): void {
     toCents(invoice.totalAmount),
     toCents(invoice.outstandingAmount),
   );
+
   if (invoice.status !== expected) {
-    fail(BillingErrorCode.InvalidInvoice, 'status', `must be ${expected}`, invoice.status);
+    fail({
+      code: BillingErrorCode.InvalidInvoice,
+      field: 'status',
+      expectation: `must be ${expected}`,
+      value: invoice.status,
+    });
   }
 }
 
@@ -157,6 +193,7 @@ export function assertConsistentInvoice(invoice: Invoice): void {
   assertStoredAmount(invoice.totalAmount, 'totalAmount');
   assertStoredAmount(invoice.totalTax, 'totalTax');
   assertOutstandingAmount(invoice);
-  assertLinesAddUp(invoice);
+  assertLinesAddUpToTotalAmount(invoice);
+  assertLineTaxesAddUpToTotalTax(invoice);
   assertStatusMatchesAmounts(invoice);
 }

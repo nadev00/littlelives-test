@@ -16,17 +16,33 @@ import {
 
 describe('fail', () => {
   it('names the field, the expectation and the received value', () => {
-    expect(() => fail(BillingErrorCode.InvalidQuantity, 'quantity', 'must be big', 3)).toThrow(
+    const rejection = {
+      code: BillingErrorCode.InvalidQuantity,
+      field: 'quantity',
+      expectation: 'must be big',
+      value: 3,
+    };
+
+    expect(() => fail(rejection)).toThrow(
       billingErrorWith(BillingErrorCode.InvalidQuantity, 'quantity must be big, received 3'),
     );
   });
 
-  it('shows objects and arrays as JSON and null as null', () => {
-    expect(() => fail(BillingErrorCode.InvalidItems, 'items', 'must be x', [])).toThrow(
-      billingErrorWith(BillingErrorCode.InvalidItems, 'received []'),
-    );
-    expect(() => fail(BillingErrorCode.InvalidItems, 'items', 'must be x', null)).toThrow(
-      billingErrorWith(BillingErrorCode.InvalidItems, 'received null'),
+  it.each([
+    { value: [], shown: '[]' },
+    { value: { id: 'line-1' }, shown: '{"id":"line-1"}' },
+    { value: null, shown: 'null' },
+    { value: undefined, shown: 'undefined' },
+  ])('shows $shown for a received value of that kind', ({ value, shown }) => {
+    const rejection = {
+      code: BillingErrorCode.InvalidItems,
+      field: 'items',
+      expectation: 'must be a list',
+      value,
+    };
+
+    expect(() => fail(rejection)).toThrow(
+      billingErrorWith(BillingErrorCode.InvalidItems, `received ${shown}`),
     );
   });
 });
