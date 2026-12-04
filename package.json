@@ -7,10 +7,10 @@
   },
   "scripts": {
     "test": "vitest run",
-    "test:cov": "vitest run --coverage --coverage.include=src",
+    "test:cov": "vitest run --coverage --coverage.include=src --coverage.exclude=src/index.ts --coverage.exclude=src/spec-support.ts",
     "typecheck": "tsc",
     "lint": "oxlint --deny-warnings",
-    "example": "node examples/money.ts"
+    "example": "node examples/payment-flow.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
