@@ -65,10 +65,10 @@ const invoice = createInvoice({
   ],
 });
 
-const first = processPayment(invoice, 300, 'cash');
+const first = processPayment(invoice, 300, PaymentMethod.Cash);
 const firstReceipt = generateReceipt(first.payment, first.invoice);
 
-const second = processPayment(first.invoice, 289.57, 'bank_transfer');
+const second = processPayment(first.invoice, 289.57, PaymentMethod.BankTransfer);
 const secondReceipt = generateReceipt(second.payment, second.invoice);
 ```
 
@@ -83,9 +83,24 @@ the brief. The brief names six more types without defining them. They are
 designed as follows.
 
 ```ts
-type InvoiceStatus = 'pending' | 'partially_paid' | 'paid' | 'overpaid';
-type PaymentMethod = 'cash' | 'bank_transfer';
-type PaymentStatus = 'completed';
+const InvoiceStatus = {
+  Pending: 'pending',
+  PartiallyPaid: 'partially_paid',
+  Paid: 'paid',
+  Overpaid: 'overpaid',
+} as const;
+type InvoiceStatus = (typeof InvoiceStatus)[keyof typeof InvoiceStatus];
+
+const PaymentMethod = {
+  Cash: 'cash',
+  BankTransfer: 'bank_transfer',
+} as const;
+type PaymentMethod = (typeof PaymentMethod)[keyof typeof PaymentMethod];
+
+const PaymentStatus = {
+  Completed: 'completed',
+} as const;
+type PaymentStatus = (typeof PaymentStatus)[keyof typeof PaymentStatus];
 
 interface InvoiceTotals {
   items: InvoiceItem[];
@@ -130,9 +145,12 @@ interface BillingContext {
 
 Notes on these choices:
 
-- String unions instead of `enum`. The brief's own examples use lowercase
-  values such as `"cash"` and `"bank_transfer"`, unions need no runtime code,
-  and Node cannot run `enum` without a compile step.
+- Each fixed set of values is a constant object with a type of the same name.
+  Code refers to `PaymentMethod.Cash` instead of repeating a string,
+  `Object.values(PaymentMethod)` drives the run-time check, and the literal
+  `'cash'` from the brief is still accepted. A TypeScript `enum` was not used:
+  Node cannot run one without a compile step, and a string `enum` rejects the
+  literal values the brief uses.
 - `PaymentStatus` has one value. The library records money that has already
   been received, and an invalid payment throws instead of producing a failed
   record. `pending`, `failed` and `refunded` belong to a payment gateway
@@ -227,7 +245,8 @@ Allocation example for an invoice with lines of 535.00 and 54.57:
 
 Invalid input throws a `BillingError`. It extends `Error` and adds a stable
 `code` for programs and a message for people that names the field and the
-value received.
+value received. The codes are the values of the `BillingErrorCode` constant
+object, so `BillingErrorCode.InvalidAmount` is `'INVALID_AMOUNT'`.
 
 | Code | Raised when |
 | --- | --- |
@@ -250,6 +269,7 @@ value received.
 | Tax rounded per line | Tax on the subtotal, rounded once | `InvoiceItem` has its own `taxAmount`, so lines must add up to the invoice. The two methods can differ by a cent: three lines of 1.10 at 7% give 0.24 per line and 0.23 on the subtotal. |
 | Accept the payment that crosses zero, refuse the next one | Reject any overpayment, or accept every payment | The brief's second scenario expects `-50.00 (overpayment)`, so it must be accepted. A further payment on a settled invoice is almost always a mistake, so it is refused. |
 | First in, first out allocation by line | Proportional allocation across lines | Deterministic, easy to explain to a parent, and exact without splitting cents. Cost: the school cannot choose which line is settled first. |
+| Constant objects for fixed value sets | TypeScript `enum`, or bare string unions | Named members instead of repeated strings, the brief's literal values still type-check, and Node runs the code as it is. Cost: one extra line per set to derive the type. |
 | Throw `BillingError` | Return a success or failure object | One way to fail, impossible to ignore, and the success types stay simple. Cost: callers need `try` and `catch`. |
 | New objects, inputs untouched | Update the invoice in place | An issued invoice is a record. Returning a new one keeps history intact and makes the functions safe to test and to retry. |
 | Clock and id generator injected | Call `new Date()` and `randomUUID()` inline | Tests are deterministic and the caller can plug in its own numbering. |
@@ -324,7 +344,7 @@ has at least one test, and the scenarios from the brief are covered by name.
 ```
 src/
   types.ts        interfaces from the brief and the designed types
-  errors.ts       BillingError and its codes
+  errors.ts       BillingError and BillingErrorCode
   money.ts        cents conversion and rounding
   validation.ts   input checks
   invoice.ts      calculateInvoiceTotal, createInvoice
@@ -342,4 +362,6 @@ examples/
 - No comments in code. Names, types and test titles carry the explanation, and
   the reasoning lives in this document.
 - Small functions with one purpose each.
+- A fixed set of values is declared once as a constant object. String values
+  are not repeated across the code.
 - Commits follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/).
