@@ -1,9 +1,15 @@
 import { BillingErrorCode } from './errors.ts';
-import { assertConsistentInvoice } from './invoice.ts';
 import { fromCents, toCents } from './money.ts';
 import { formatDatedReference } from './reference.ts';
 import type { Invoice, InvoiceItem, Payment, Receipt, ReceiptItem } from './types.ts';
-import { assertPaymentAmount, fail } from './validation.ts';
+import {
+  assertConsistentInvoice,
+  assertPaymentAmount,
+  fail,
+  isNonEmptyString,
+  isRecord,
+  isValidDate,
+} from './validation.ts';
 
 const RECEIPT_ID_PREFIX = 'receipt-';
 const RECEIPT_NUMBER_PREFIX = 'RCP';
@@ -16,6 +22,35 @@ interface Allocation {
 
 function toLineCents(item: InvoiceItem): number {
   return toCents(item.lineTotal) + toCents(item.taxAmount);
+}
+
+function assertPaymentRecord(payment: Payment): void {
+  if (!isRecord(payment)) {
+    fail({
+      code: BillingErrorCode.InvalidPayment,
+      field: 'payment',
+      expectation: 'must be an object',
+      value: payment,
+    });
+  }
+
+  if (!isNonEmptyString(payment.id)) {
+    fail({
+      code: BillingErrorCode.InvalidPayment,
+      field: 'payment id',
+      expectation: 'must be a non-empty string',
+      value: payment.id,
+    });
+  }
+
+  if (!isValidDate(payment.paymentDate)) {
+    fail({
+      code: BillingErrorCode.InvalidPayment,
+      field: 'payment paymentDate',
+      expectation: 'must be a valid date',
+      value: payment.paymentDate,
+    });
+  }
 }
 
 function assertPaymentBelongsToInvoice(payment: Payment, invoice: Invoice): void {
@@ -68,6 +103,7 @@ function allocatePayment({ items, paidBeforeCents, paymentCents }: Allocation): 
 
 export function generateReceipt(payment: Payment, invoice: Invoice): Receipt {
   assertConsistentInvoice(invoice);
+  assertPaymentRecord(payment);
   assertPaymentAmount(payment.amount);
   assertPaymentBelongsToInvoice(payment, invoice);
   const items = allocatePayment({

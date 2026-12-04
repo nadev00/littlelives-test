@@ -215,7 +215,7 @@ describe('generateReceipt', () => {
       const { payment, invoice } = paidInvoiceWithPayment();
 
       expect(() => generateReceipt({ ...payment, invoiceId: 'inv-2' }, invoice)).toThrow(
-        billingErrorWith(BillingErrorCode.PaymentInvoiceMismatch, 'received inv-2'),
+        billingErrorWith(BillingErrorCode.PaymentInvoiceMismatch, "received 'inv-2'"),
       );
     });
 
@@ -277,35 +277,74 @@ describe('generateReceipt', () => {
       );
     });
 
-    it.each([0, -10, 10.001, Number.NaN, '300' as unknown as number])(
-      'rejects the payment amount %s with INVALID_PAYMENT_AMOUNT',
-      (amount) => {
-        const { payment, invoice } = paidInvoiceWithPayment();
-
-        expect(() => generateReceipt({ ...payment, amount }, invoice)).toThrow(
-          billingErrorWith(BillingErrorCode.InvalidPaymentAmount),
-        );
-      },
-    );
-
-    it('rejects a payment amount above the cap with AMOUNT_OUT_OF_RANGE', () => {
+    it('rejects a payment amount of zero with INVALID_PAYMENT_AMOUNT', () => {
       const { payment, invoice } = paidInvoiceWithPayment();
 
-      expect(() => generateReceipt({ ...payment, amount: 1000000000.01 }, invoice)).toThrow(
-        billingErrorWith(BillingErrorCode.AmountOutOfRange),
+      expect(() => generateReceipt({ ...payment, amount: 0 }, invoice)).toThrow(
+        billingErrorWith(BillingErrorCode.InvalidPaymentAmount, 'received 0'),
+      );
+    });
+
+    it('rejects an invoice whose status does not match its amounts with INVALID_INVOICE', () => {
+      const { payment, invoice } = paidInvoiceWithPayment();
+
+      expect(() => generateReceipt(payment, { ...invoice, status: InvoiceStatus.Paid })).toThrow(
+        billingErrorWith(BillingErrorCode.InvalidInvoice, 'status'),
       );
     });
 
     it.each([
-      { name: 'a status that does not match the amounts', changes: { status: InvoiceStatus.Paid } },
-      { name: 'lines that do not add up to the total', changes: { totalAmount: 600 } },
-      { name: 'an outstanding amount above the total', changes: { outstandingAmount: 700 } },
-      { name: 'a NaN outstanding amount', changes: { outstandingAmount: Number.NaN } },
-    ])('rejects a tampered invoice with $name using INVALID_INVOICE', ({ changes }) => {
-      const { payment, invoice } = paidInvoiceWithPayment();
+      { name: 'is null', tampered: () => null, problem: 'payment must be an object' },
+      {
+        name: 'has an empty id',
+        tampered: () => ({ ...paidInvoiceWithPayment().payment, id: '' }),
+        problem: 'payment id must be a non-empty string',
+      },
+      {
+        name: 'has a numeric id',
+        tampered: () => ({ ...paidInvoiceWithPayment().payment, id: 12345678 }),
+        problem: 'payment id must be a non-empty string, received 12345678',
+      },
+      {
+        name: 'has an invalid date',
+        tampered: () => ({
+          ...paidInvoiceWithPayment().payment,
+          paymentDate: new Date('not a date'),
+        }),
+        problem: 'payment paymentDate must be a valid date, received Invalid Date',
+      },
+      {
+        name: 'has a date given as text',
+        tampered: () => ({ ...paidInvoiceWithPayment().payment, paymentDate: '2026-12-02' }),
+        problem: 'payment paymentDate must be a valid date',
+      },
+    ])('rejects a payment that $name with INVALID_PAYMENT', ({ tampered, problem }) => {
+      const { invoice } = paidInvoiceWithPayment();
 
-      expect(() => generateReceipt(payment, { ...invoice, ...changes })).toThrow(
+      expect(() => generateReceipt(tampered() as unknown as Payment, invoice)).toThrow(
+        billingErrorWith(BillingErrorCode.InvalidPayment, problem),
+      );
+    });
+
+    it('checks the invoice, then the payment record, its amount, its invoice and its fit', () => {
+      const { payment, invoice } = paidInvoiceWithPayment();
+      const tamperedInvoice = { ...invoice, status: InvoiceStatus.Paid };
+      const broken = { ...payment, id: '', amount: -1, invoiceId: 'inv-2' };
+
+      expect(() => generateReceipt(broken, tamperedInvoice)).toThrow(
         billingErrorWith(BillingErrorCode.InvalidInvoice),
+      );
+      expect(() => generateReceipt(broken, invoice)).toThrow(
+        billingErrorWith(BillingErrorCode.InvalidPayment),
+      );
+      expect(() => generateReceipt({ ...broken, id: 'p-1' }, invoice)).toThrow(
+        billingErrorWith(BillingErrorCode.InvalidPaymentAmount),
+      );
+      expect(() => generateReceipt({ ...broken, id: 'p-1', amount: 900 }, invoice)).toThrow(
+        billingErrorWith(BillingErrorCode.PaymentInvoiceMismatch, 'must match the invoice id'),
+      );
+      expect(() => generateReceipt({ ...payment, amount: 900 }, invoice)).toThrow(
+        billingErrorWith(BillingErrorCode.PaymentInvoiceMismatch, 'does not fit'),
       );
     });
   });

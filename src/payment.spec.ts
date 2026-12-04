@@ -68,7 +68,7 @@ describe('processPayment', () => {
       const second = processPayment(first.invoice, 750, PaymentMethod.BankTransfer, fixedContext());
 
       expect(() => processPayment(second.invoice, 10, PaymentMethod.Cash, fixedContext())).toThrow(
-        billingErrorWith(BillingErrorCode.InvoiceAlreadySettled, 'received overpaid'),
+        billingErrorWith(BillingErrorCode.InvoiceAlreadySettled, "received 'overpaid'"),
       );
     });
 
@@ -76,7 +76,7 @@ describe('processPayment', () => {
       const paid = processPayment(singleLineInvoice(100), 100, PaymentMethod.Cash, fixedContext());
 
       expect(() => processPayment(paid.invoice, 1, PaymentMethod.Cash, fixedContext())).toThrow(
-        billingErrorWith(BillingErrorCode.InvoiceAlreadySettled, 'received paid'),
+        billingErrorWith(BillingErrorCode.InvoiceAlreadySettled, "received 'paid'"),
       );
     });
 
@@ -196,16 +196,7 @@ describe('processPayment', () => {
   });
 
   describe('rejections', () => {
-    it.each([0, -50, 10.001, Number.NaN, Number.POSITIVE_INFINITY, '300' as unknown as number])(
-      'rejects the payment amount %s with INVALID_PAYMENT_AMOUNT',
-      (amount) => {
-        expect(() => processPayment(singleLineInvoice(1000), amount, PaymentMethod.Cash)).toThrow(
-          billingErrorWith(BillingErrorCode.InvalidPaymentAmount),
-        );
-      },
-    );
-
-    it('names the field and the value for a negative payment', () => {
+    it('rejects a negative payment with INVALID_PAYMENT_AMOUNT, naming the field', () => {
       expect(() => processPayment(singleLineInvoice(1000), -50, PaymentMethod.Cash)).toThrow(
         billingErrorWith(
           BillingErrorCode.InvalidPaymentAmount,
@@ -222,7 +213,7 @@ describe('processPayment', () => {
 
     it('rejects an unknown payment method passed by a caller without types', () => {
       expect(() => processPayment(singleLineInvoice(1000), 300, 'cheque' as PaymentMethod)).toThrow(
-        billingErrorWith(BillingErrorCode.InvalidPaymentMethod, 'received cheque'),
+        billingErrorWith(BillingErrorCode.InvalidPaymentMethod, "received 'cheque'"),
       );
     });
 
@@ -253,20 +244,67 @@ describe('processPayment', () => {
       );
     });
 
-    it.each([
-      { name: 'a status that does not match the amounts', changes: { status: InvoiceStatus.Paid } },
-      {
-        name: 'lines that do not add up to the total',
-        changes: { totalAmount: 1200, outstandingAmount: 1200 },
-      },
-      { name: 'an outstanding amount above the total', changes: { outstandingAmount: 1500 } },
-      { name: 'a NaN total', changes: { totalAmount: Number.NaN } },
-      { name: 'no items', changes: { items: null as unknown as Invoice['items'] } },
-    ])('rejects a tampered invoice with $name using INVALID_INVOICE', ({ changes }) => {
-      const tampered: Invoice = { ...singleLineInvoice(1000), ...changes };
+    it('rejects an invoice that is not an object with INVALID_INVOICE', () => {
+      expect(() => processPayment(null as unknown as Invoice, 100, PaymentMethod.Cash)).toThrow(
+        billingErrorWith(BillingErrorCode.InvalidInvoice, 'invoice must be an object'),
+      );
+    });
 
-      expect(() => processPayment(tampered, 100, PaymentMethod.Cash)).toThrow(
-        billingErrorWith(BillingErrorCode.InvalidInvoice),
+    const brokenContexts: Array<{ name: string; context: unknown; problem: string }> = [
+      { name: 'is null', context: null, problem: 'context must provide the functions' },
+      {
+        name: 'has no clock',
+        context: { newId: () => paymentId },
+        problem: 'context must provide the functions',
+      },
+      {
+        name: 'has no id generator',
+        context: { now: () => paymentMoment },
+        problem: 'context must provide the functions',
+      },
+      {
+        name: 'returns an invalid date',
+        context: { now: () => new Date('not a date'), newId: () => paymentId },
+        problem: 'context.now() must return a valid date, received Invalid Date',
+      },
+      {
+        name: 'returns a date as text',
+        context: { now: () => '2026-12-31', newId: () => paymentId },
+        problem: 'context.now() must return a valid date',
+      },
+      {
+        name: 'returns an empty id',
+        context: { now: () => paymentMoment, newId: () => '' },
+        problem: 'context.newId() must return a non-empty string',
+      },
+      {
+        name: 'returns a numeric id',
+        context: { now: () => paymentMoment, newId: () => 7 },
+        problem: 'context.newId() must return a non-empty string, received 7',
+      },
+    ];
+
+    it.each(brokenContexts)(
+      'rejects a context that $name with INVALID_CONTEXT',
+      ({ context, problem }) => {
+        const attempt = () =>
+          processPayment(
+            singleLineInvoice(1000),
+            100,
+            PaymentMethod.Cash,
+            context as BillingContext,
+          );
+
+        expect(attempt).toThrow(billingErrorWith(BillingErrorCode.InvalidContext, problem));
+      },
+    );
+
+    it('checks the context after the invoice, the amount, the method and the status', () => {
+      const settled = processPayment(singleLineInvoice(100), 100, PaymentMethod.Cash).invoice;
+      const noContext = null as unknown as BillingContext;
+
+      expect(() => processPayment(settled, 5, PaymentMethod.Cash, noContext)).toThrow(
+        billingErrorWith(BillingErrorCode.InvoiceAlreadySettled),
       );
     });
   });

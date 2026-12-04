@@ -14,12 +14,14 @@ describe('BillingError', () => {
 });
 
 describe('BillingErrorCode', () => {
-  it('lists the ten codes of the specification', () => {
+  it('lists the twelve codes of the specification', () => {
     expect(Object.values(BillingErrorCode).sort()).toEqual([
       'AMOUNT_OUT_OF_RANGE',
       'INVALID_AMOUNT',
+      'INVALID_CONTEXT',
       'INVALID_INVOICE',
       'INVALID_ITEMS',
+      'INVALID_PAYMENT',
       'INVALID_PAYMENT_AMOUNT',
       'INVALID_PAYMENT_METHOD',
       'INVALID_QUANTITY',

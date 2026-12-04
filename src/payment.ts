@@ -1,11 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { BillingErrorCode } from './errors.ts';
-import { assertConsistentInvoice, deriveInvoiceStatus } from './invoice.ts';
 import { fromCents, toCents } from './money.ts';
 import { formatDatedReference } from './reference.ts';
+import { deriveInvoiceStatus } from './status.ts';
 import { InvoiceStatus, PaymentStatus } from './types.ts';
 import type { BillingContext, Invoice, Payment, PaymentMethod, PaymentResult } from './types.ts';
-import { assertPaymentAmount, assertPaymentMethod, fail } from './validation.ts';
+import {
+  assertConsistentInvoice,
+  assertPaymentAmount,
+  assertPaymentMethod,
+  fail,
+  isNonEmptyString,
+  isRecord,
+  isValidDate,
+} from './validation.ts';
 
 const PAYMENT_REFERENCE_PREFIX = 'PAY';
 
@@ -32,9 +40,57 @@ function assertInvoiceAcceptsPayment(invoice: Invoice): void {
   }
 }
 
-function createPayment({ invoice, amount, paymentMethod, context }: PaymentDetails): Payment {
+function hasContextFunctions(context: BillingContext): boolean {
+  return (
+    isRecord(context) && typeof context.now === 'function' && typeof context.newId === 'function'
+  );
+}
+
+function assertBillingContext(context: BillingContext): void {
+  if (!hasContextFunctions(context)) {
+    fail({
+      code: BillingErrorCode.InvalidContext,
+      field: 'context',
+      expectation: 'must provide the functions now and newId',
+      value: context,
+    });
+  }
+}
+
+function createPaymentId(context: BillingContext): string {
   const id = context.newId();
-  const paymentDate = new Date(context.now());
+
+  if (!isNonEmptyString(id)) {
+    fail({
+      code: BillingErrorCode.InvalidContext,
+      field: 'context.newId()',
+      expectation: 'must return a non-empty string',
+      value: id,
+    });
+  }
+
+  return id;
+}
+
+function readPaymentDate(context: BillingContext): Date {
+  const now = context.now();
+
+  if (!isValidDate(now)) {
+    fail({
+      code: BillingErrorCode.InvalidContext,
+      field: 'context.now()',
+      expectation: 'must return a valid date',
+      value: now,
+    });
+  }
+
+  return new Date(now);
+}
+
+function createPayment({ invoice, amount, paymentMethod, context }: PaymentDetails): Payment {
+  assertBillingContext(context);
+  const id = createPaymentId(context);
+  const paymentDate = readPaymentDate(context);
 
   return {
     id,

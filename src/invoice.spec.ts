@@ -1,21 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { BillingErrorCode } from './errors.ts';
-import {
-  assertConsistentInvoice,
-  calculateInvoiceTotal,
-  createInvoice,
-  deriveInvoiceStatus,
-} from './invoice.ts';
+import { calculateInvoiceTotal, createInvoice } from './invoice.ts';
 import { sumInCents, toCents } from './money.ts';
 import { billingErrorWith } from './spec-support.ts';
 import { InvoiceStatus } from './types.ts';
-import type {
-  Invoice,
-  InvoiceDetails,
-  InvoiceItem,
-  InvoiceItemInput,
-  InvoiceTotals,
-} from './types.ts';
+import type { InvoiceDetails, InvoiceItem, InvoiceItemInput, InvoiceTotals } from './types.ts';
 
 const monthlyFee: InvoiceItemInput = {
   id: 'line-1',
@@ -153,15 +142,6 @@ describe('calculateInvoiceTotal', () => {
   });
 
   describe('rejections', () => {
-    it.each([null, undefined, 'items', {}, []])(
-      'rejects %j as the item list with INVALID_ITEMS',
-      (items) => {
-        expect(() => calculateInvoiceTotal(items as unknown as InvoiceItemInput[], 0.07)).toThrow(
-          billingErrorWith(BillingErrorCode.InvalidItems),
-        );
-      },
-    );
-
     it('rejects an empty list with a message naming the field and the value', () => {
       expect(() => calculateInvoiceTotal([], 0.07)).toThrow(
         billingErrorWith(
@@ -171,27 +151,26 @@ describe('calculateInvoiceTotal', () => {
       );
     });
 
-    it.each([
-      -0.01,
-      1.01,
-      0.12345,
-      Number.NaN,
-      Number.POSITIVE_INFINITY,
-      '0.07' as unknown as number,
-    ])('rejects the tax rate %s with INVALID_TAX_RATE', (rate) => {
-      expect(() => calculateInvoiceTotal([monthlyFee], rate)).toThrow(
-        billingErrorWith(BillingErrorCode.InvalidTaxRate),
+    it.each([null, 'line', 5])('rejects %j as an item with INVALID_ITEMS', (item) => {
+      expect(() => calculateInvoiceTotal([item as unknown as InvoiceItemInput], 0.07)).toThrow(
+        billingErrorWith(BillingErrorCode.InvalidItems, 'items must contain only objects'),
       );
     });
 
-    it.each([0, -2, 1.5, Number.NaN, '1' as unknown as number])(
-      'rejects the quantity %s with INVALID_QUANTITY',
-      (quantity) => {
-        expect(() => calculateInvoiceTotal([lineOf(10, quantity)], 0.07)).toThrow(
-          billingErrorWith(BillingErrorCode.InvalidQuantity),
-        );
-      },
-    );
+    it('rejects a list with an empty slot with INVALID_ITEMS', () => {
+      const withEmptySlot = [monthlyFee, mealPlan];
+      delete withEmptySlot[1];
+
+      expect(() => calculateInvoiceTotal(withEmptySlot, 0.07)).toThrow(
+        billingErrorWith(BillingErrorCode.InvalidItems, 'received undefined'),
+      );
+    });
+
+    it('rejects a tax rate above 1 with INVALID_TAX_RATE', () => {
+      expect(() => calculateInvoiceTotal([monthlyFee], 1.01)).toThrow(
+        billingErrorWith(BillingErrorCode.InvalidTaxRate, 'received 1.01'),
+      );
+    });
 
     it('names the quantity and the received value in the message', () => {
       expect(() => calculateInvoiceTotal([lineOf(10, 1.5)], 0.07)).toThrow(
@@ -201,15 +180,6 @@ describe('calculateInvoiceTotal', () => {
         ),
       );
     });
-
-    it.each([-0.01, 10.005, Number.NaN, Number.POSITIVE_INFINITY, '10' as unknown as number])(
-      'rejects the unit price %s with INVALID_AMOUNT',
-      (unitPrice) => {
-        expect(() => calculateInvoiceTotal([lineOf(unitPrice)], 0.07)).toThrow(
-          billingErrorWith(BillingErrorCode.InvalidAmount),
-        );
-      },
-    );
 
     it('rejects a negative unit price with a message naming the field and the value', () => {
       expect(() => calculateInvoiceTotal([lineOf(-5)], 0.07)).toThrow(
@@ -283,23 +253,6 @@ describe('calculateInvoiceTotal', () => {
   });
 });
 
-describe('deriveInvoiceStatus', () => {
-  it.each([
-    { total: 100000, outstanding: 100000, expected: InvoiceStatus.Pending },
-    { total: 100000, outstanding: 70000, expected: InvoiceStatus.PartiallyPaid },
-    { total: 100000, outstanding: 1, expected: InvoiceStatus.PartiallyPaid },
-    { total: 100000, outstanding: 0, expected: InvoiceStatus.Paid },
-    { total: 0, outstanding: 0, expected: InvoiceStatus.Paid },
-    { total: 100000, outstanding: -5000, expected: InvoiceStatus.Overpaid },
-    { total: 0, outstanding: -1, expected: InvoiceStatus.Overpaid },
-  ])(
-    'gives $expected for total $total and outstanding $outstanding cents',
-    ({ total, outstanding, expected }) => {
-      expect(deriveInvoiceStatus(total, outstanding)).toBe(expected);
-    },
-  );
-});
-
 describe('createInvoice', () => {
   it('builds a pending invoice whose outstanding amount equals the total', () => {
     const invoice = createInvoice(detailsOf([monthlyFee, mealPlan], 0.07));
@@ -337,124 +290,23 @@ describe('createInvoice', () => {
       billingErrorWith(BillingErrorCode.InvalidItems),
     );
   });
-});
 
-describe('assertConsistentInvoice', () => {
-  const invoice: Invoice = createInvoice(detailsOf([monthlyFee, mealPlan], 0.07));
-
-  function withChanges(changes: Partial<Invoice>): Invoice {
-    return { ...invoice, ...changes };
-  }
-
-  function withLineChanges(changes: Partial<InvoiceItem>): Invoice {
-    return withChanges({
-      items: invoice.items.map((item, index) => (index === 0 ? { ...item, ...changes } : item)),
-    });
-  }
-
-  it('accepts an untouched invoice, a partly paid one and an overpaid one', () => {
-    expect(() => assertConsistentInvoice(invoice)).not.toThrow();
-    expect(() =>
-      assertConsistentInvoice(
-        withChanges({ outstandingAmount: 289.57, status: InvoiceStatus.PartiallyPaid }),
-      ),
-    ).not.toThrow();
-    expect(() =>
-      assertConsistentInvoice(
-        withChanges({ outstandingAmount: -50, status: InvoiceStatus.Overpaid }),
-      ),
-    ).not.toThrow();
-  });
-
-  it.each([
-    {
-      name: 'the status does not match the amounts',
-      tampered: () => withChanges({ status: InvoiceStatus.Paid }),
-      field: 'status',
-    },
-    {
-      name: 'the lines do not add up to the total amount',
-      tampered: () => withChanges({ totalAmount: 590.57, outstandingAmount: 590.57 }),
-      field: 'totalAmount',
-    },
-    {
-      name: 'the line taxes do not add up to the total tax',
-      tampered: () => withChanges({ totalTax: 38 }),
-      field: 'totalTax',
-    },
-    {
-      name: 'the outstanding amount is above the total',
-      tampered: () => withChanges({ outstandingAmount: 600 }),
-      field: 'outstandingAmount',
-    },
-    {
-      name: 'the total amount is NaN',
-      tampered: () => withChanges({ totalAmount: Number.NaN }),
-      field: 'totalAmount',
-    },
-    {
-      name: 'the outstanding amount is NaN',
-      tampered: () => withChanges({ outstandingAmount: Number.NaN }),
-      field: 'outstandingAmount',
-    },
-    {
-      name: 'the outstanding amount has three decimals',
-      tampered: () => withChanges({ outstandingAmount: 100.001 }),
-      field: 'outstandingAmount',
-    },
-    {
-      name: 'the outstanding amount is below the negative cap',
-      tampered: () =>
-        withChanges({ outstandingAmount: -1000000000.01, status: InvoiceStatus.Overpaid }),
-      field: 'outstandingAmount',
-    },
-    {
-      name: 'the total tax is negative',
-      tampered: () => withChanges({ totalTax: -1 }),
-      field: 'totalTax',
-    },
-    {
-      name: 'a line total is negative',
-      tampered: () => withLineChanges({ lineTotal: -500 }),
-      field: 'items[0].lineTotal',
-    },
-    {
-      name: 'a line total has three decimals',
-      tampered: () => withLineChanges({ lineTotal: 500.001 }),
-      field: 'items[0].lineTotal',
-    },
-    {
-      name: 'a line total is above the cap',
-      tampered: () => withLineChanges({ lineTotal: 1000000000.01 }),
-      field: 'items[0].lineTotal',
-    },
-    {
-      name: 'a line tax is NaN',
-      tampered: () => withLineChanges({ taxAmount: Number.NaN }),
-      field: 'items[0].taxAmount',
-    },
-    {
-      name: 'the items are missing',
-      tampered: () => withChanges({ items: null as unknown as InvoiceItem[] }),
-      field: 'items',
-    },
-    { name: 'the items are empty', tampered: () => withChanges({ items: [] }), field: 'items' },
-    {
-      name: 'the total amount is a string',
-      tampered: () => withChanges({ totalAmount: '589.57' as unknown as number }),
-      field: 'totalAmount',
-    },
-  ])('rejects the invoice with INVALID_INVOICE when $name', ({ tampered, field }) => {
-    expect(() => assertConsistentInvoice(tampered())).toThrow(
-      billingErrorWith(BillingErrorCode.InvalidInvoice, field),
+  it('rejects details that are not an object with INVALID_INVOICE', () => {
+    expect(() => createInvoice(null as unknown as InvoiceDetails)).toThrow(
+      billingErrorWith(BillingErrorCode.InvalidInvoice, 'invoice must be an object, received null'),
     );
   });
 
-  it('names the expected status and the received one', () => {
-    expect(() => assertConsistentInvoice(withChanges({ status: InvoiceStatus.Paid }))).toThrow(
+  it('rejects an empty id and an invalid invoice date before it looks at the items', () => {
+    const details = detailsOf([], 0.07);
+
+    expect(() => createInvoice({ ...details, id: '' })).toThrow(
+      billingErrorWith(BillingErrorCode.InvalidInvoice, 'id must be a non-empty string'),
+    );
+    expect(() => createInvoice({ ...details, invoiceDate: new Date('not a date') })).toThrow(
       billingErrorWith(
         BillingErrorCode.InvalidInvoice,
-        `status must be ${InvoiceStatus.Pending}, received ${InvoiceStatus.Paid}`,
+        'invoiceDate must be a valid date, received Invalid Date',
       ),
     );
   });

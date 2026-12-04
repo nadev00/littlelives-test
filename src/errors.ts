@@ -9,6 +9,8 @@ export const BillingErrorCode = {
   InvalidInvoice: 'INVALID_INVOICE',
   InvoiceAlreadySettled: 'INVOICE_ALREADY_SETTLED',
   PaymentInvoiceMismatch: 'PAYMENT_INVOICE_MISMATCH',
+  InvalidPayment: 'INVALID_PAYMENT',
+  InvalidContext: 'INVALID_CONTEXT',
 } as const;
 export type BillingErrorCode = (typeof BillingErrorCode)[keyof typeof BillingErrorCode];
 
