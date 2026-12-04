@@ -12,15 +12,6 @@ changes its inputs. Storage, HTTP and authentication belong to the caller.
 
 This README is the specification the code and the tests follow.
 
-## Status
-
-| Part | State |
-| --- | --- |
-| Toolchain (TypeScript, Vitest, oxlint, Node type stripping) | done |
-| Specification (this document) | done |
-| Money helpers | in progress |
-| The three functions, tests and example | not started |
-
 ## Quick start
 
 Requirements: Node.js 22.18 or newer. `nvm use` selects Node 24.
@@ -36,6 +27,24 @@ npm run example     # runnable example
 
 Node runs the `.ts` files directly through its built-in type stripping, so
 there is nothing to compile.
+
+`npm run example` walks through the scenarios of the brief and prints:
+
+```
+Scenario 1: invoice totals at 7%
+subtotal 551.00, tax 38.57, total 589.57
+
+Scenario 2: 1000.00 invoice, two payments
+RCP-20261202-pay-0001: paid 300.00 by cash
+  outstanding 700.00, status partially_paid
+  overpaid amount 0.00
+RCP-20261202-pay-0002: paid 750.00 by bank_transfer
+  outstanding -50.00, status overpaid
+  overpaid amount 50.00
+
+Scenario 3: rejected input
+INVALID_PAYMENT_AMOUNT: paymentAmount must be greater than 0 with at most two decimals, received -5
+```
 
 ## API
 
@@ -232,7 +241,9 @@ The status is always derived from the amounts, never set by hand.
   payment) and `lineOutstanding` (after this payment). The applied amounts add
   up to the payment minus any overpaid excess.
 - R22. Receipt id, number and date are derived from the payment, so producing
-  the receipt again gives the same receipt.
+  the receipt again gives the same receipt. The id is `receipt-<payment id>`,
+  the number is `RCP-<yyyymmdd>-<first 8 characters of the payment id>` and the
+  date is the payment date.
 
 Allocation example for an invoice with lines of 535.00 and 54.57:
 
@@ -266,7 +277,7 @@ object, so `BillingErrorCode.InvalidAmount` is `'INVALID_AMOUNT'`.
 | Decision | Alternative | Why this one, and what it costs |
 | --- | --- | --- |
 | Integer cents inside, `number` at the edges | A decimal library such as dinero.js or decimal.js | `51 * 0.07` is `3.5700000000000003` in floating point. Cents as integers remove the problem with about twenty lines and no dependency. Cost: one fixed scale of two decimals, and an upper limit on amounts. |
-| Tax rounded per line | Tax on the subtotal, rounded once | `InvoiceItem` has its own `taxAmount`, so lines must add up to the invoice. The two methods can differ by a cent: three lines of 1.10 at 7% give 0.24 per line and 0.23 on the subtotal. |
+| Tax rounded per line | Tax on the subtotal, rounded once | `InvoiceItem` has its own `taxAmount`, so lines must add up to the invoice. The two methods can differ by a cent: three lines of 1.10 at 7% carry 0.08 of tax each, 0.24 in all, while 7% of their 3.30 subtotal is 0.23. |
 | Accept the payment that crosses zero, refuse the next one | Reject any overpayment, or accept every payment | The brief's second scenario expects `-50.00 (overpayment)`, so it must be accepted. A further payment on a settled invoice is almost always a mistake, so it is refused. |
 | First in, first out allocation by line | Proportional allocation across lines | Deterministic, easy to explain to a parent, and exact without splitting cents. Cost: the school cannot choose which line is settled first. |
 | Constant objects for fixed value sets | TypeScript `enum`, or bare string unions | Named members instead of repeated strings, the brief's literal values still type-check, and Node runs the code as it is. Cost: one extra line per set to derive the type. |
@@ -283,6 +294,10 @@ object, so `BillingErrorCode.InvalidAmount` is `'INVALID_AMOUNT'`.
 - The caller stores invoices, payments and receipts, and passes the latest
   invoice to the next call.
 - A payment is recorded after the money was actually received.
+- Callers pass objects of the documented shapes. The library validates values
+  (amounts, rates, quantities, methods, consistency of an invoice), not shapes:
+  a missing object or an invalid `Date` surfaces as a native `TypeError` or
+  `RangeError`, not as a `BillingError`.
 - `totalPaid` on a receipt means the amount of that payment, not the running
   total paid on the invoice.
 
@@ -328,6 +343,8 @@ balance for money received in excess.
 
 Tests sit beside the code as `*.spec.ts` and run with Vitest. Each rule above
 has at least one test, and the scenarios from the brief are covered by name.
+`npm run test:cov` reports 100% statement and branch coverage of the modules
+that hold logic.
 
 | Scenario | Expected |
 | --- | --- |
@@ -343,17 +360,19 @@ has at least one test, and the scenarios from the brief are covered by name.
 
 ```
 src/
-  types.ts        interfaces from the brief and the designed types
-  errors.ts       BillingError and BillingErrorCode
-  money.ts        cents conversion and rounding
-  validation.ts   input checks
-  invoice.ts      calculateInvoiceTotal, createInvoice
-  payment.ts      processPayment
-  receipt.ts      generateReceipt
-  index.ts        public exports
-  *.spec.ts       tests beside the code
+  types.ts         interfaces from the brief, the designed types and value sets
+  errors.ts        BillingError and BillingErrorCode
+  money.ts         cents conversion, limits and tax rounding
+  validation.ts    checks on single input values
+  invoice.ts       calculateInvoiceTotal, createInvoice, invoice consistency
+  payment.ts       processPayment
+  receipt.ts       generateReceipt
+  reference.ts     payment reference and receipt number format
+  index.ts         public exports
+  spec-support.ts  helpers shared by the tests
+  *.spec.ts        tests beside the code
 examples/
-  payment-flow.ts runnable walk through of the three scenarios
+  payment-flow.ts  runnable walk through of the scenarios
 ```
 
 ## Conventions
