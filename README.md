@@ -219,8 +219,9 @@ The status is always derived from the amounts, never set by hand.
   reports the excess. Paying 750.00 against 700.00 outstanding gives
   `outstandingAmount = -50.00` and `overpaidAmount = 50.00`.
 - R14. An invoice that is `paid` or `overpaid` accepts no further payment.
-- R15. The invoice passed in is validated before use: its amounts are valid,
-  its lines add up to `totalAmount`, and its status matches its amounts.
+- R15. The invoice passed in is validated before use: it has an id and a valid
+  date, its amounts are valid, its lines add up to `totalAmount`, and its
+  status matches its amounts.
 - R16. The result carries a new invoice object. Several payments are handled
   by passing each returned invoice into the next call.
 - R17. Payment id and date come from `BillingContext` (default: a random UUID
@@ -256,21 +257,39 @@ Allocation example for an invoice with lines of 535.00 and 54.57:
 
 Invalid input throws a `BillingError`. It extends `Error` and adds a stable
 `code` for programs and a message for people that names the field and the
-value received. The codes are the values of the `BillingErrorCode` constant
-object, so `BillingErrorCode.InvalidAmount` is `'INVALID_AMOUNT'`.
+value received, printed the way Node prints it, so the text `'300'` can be told
+from the number `300`. The codes are the values of the `BillingErrorCode`
+constant object, so `BillingErrorCode.InvalidAmount` is `'INVALID_AMOUNT'`.
+
+Malformed input is covered too. A missing object, a date that is not a valid
+`Date`, a number passed as text or a context without its functions is rejected
+with a `BillingError`, never with a native `TypeError` or `RangeError`.
+
+Each function stops at the first problem, in a fixed order:
+
+- `calculateInvoiceTotal`: the item list, the tax rate, then each line in turn
+  (object, quantity, unit price, line total), then the invoice total.
+- `createInvoice`: the id and the date, then everything
+  `calculateInvoiceTotal` checks.
+- `processPayment`: the invoice, the payment amount, the payment method,
+  whether the invoice is settled, then the context.
+- `generateReceipt`: the invoice, the payment record, its amount, the invoice
+  it belongs to, then whether it fits the invoice state.
 
 | Code | Raised when |
 | --- | --- |
-| `INVALID_ITEMS` | the item list is not an array or is empty |
+| `INVALID_ITEMS` | the item list is not an array, is empty, or holds something that is not an object |
 | `INVALID_QUANTITY` | a quantity is not a positive integer |
 | `INVALID_AMOUNT` | an amount is not a finite number, is negative, or has more than two decimals |
 | `INVALID_TAX_RATE` | the rate is not a finite number, is outside 0 to 1, or has more than four decimals |
 | `AMOUNT_OUT_OF_RANGE` | an amount, given or computed, exceeds 1,000,000,000.00 |
 | `INVALID_PAYMENT_AMOUNT` | the payment is zero, negative, not finite, or has more than two decimals |
 | `INVALID_PAYMENT_METHOD` | the method is not `cash` or `bank_transfer` |
-| `INVALID_INVOICE` | the invoice's amounts, lines and status do not agree |
+| `INVALID_INVOICE` | the invoice is not an object, has no id or no valid date, or its amounts, lines and status do not agree |
 | `INVOICE_ALREADY_SETTLED` | the invoice is `paid` or `overpaid` |
 | `PAYMENT_INVOICE_MISMATCH` | the payment belongs to another invoice or does not fit the invoice state |
+| `INVALID_PAYMENT` | the payment given to `generateReceipt` is not an object, has no id or no valid date |
+| `INVALID_CONTEXT` | the context lacks `now` or `newId`, or they return something other than a valid date and a non-empty string |
 
 ## Design decisions and trade-offs
 
@@ -294,10 +313,10 @@ object, so `BillingErrorCode.InvalidAmount` is `'INVALID_AMOUNT'`.
 - The caller stores invoices, payments and receipts, and passes the latest
   invoice to the next call.
 - A payment is recorded after the money was actually received.
-- Callers pass objects of the documented shapes. The library validates values
-  (amounts, rates, quantities, methods, consistency of an invoice), not shapes:
-  a missing object or an invalid `Date` surfaces as a native `TypeError` or
-  `RangeError`, not as a `BillingError`.
+- Every value the functions compute with or link records by is checked:
+  amounts, rates, quantities, methods, dates, the invoice id and the payment
+  id. Fields that are only carried along (descriptions, the invoice number,
+  line ids) are copied as given.
 - `totalPaid` on a receipt means the amount of that payment, not the running
   total paid on the invoice.
 
@@ -363,8 +382,9 @@ src/
   types.ts         interfaces from the brief, the designed types and value sets
   errors.ts        BillingError and BillingErrorCode
   money.ts         cents conversion, limits and tax rounding
-  validation.ts    checks on single input values
-  invoice.ts       calculateInvoiceTotal, createInvoice, invoice consistency
+  status.ts        invoice status derived from the amounts
+  validation.ts    checks on input values and on the consistency of an invoice
+  invoice.ts       calculateInvoiceTotal, createInvoice
   payment.ts       processPayment
   receipt.ts       generateReceipt
   reference.ts     payment reference and receipt number format
@@ -381,6 +401,12 @@ examples/
 - No comments in code. Names, types and test titles carry the explanation, and
   the reasoning lives in this document.
 - Small functions with one purpose each.
+- Every `if`, `for` and `try` body is in braces. A blank line sets off each
+  such block, and one stands above every `return` and `throw`.
+- A function with three or more parameters takes one object, destructured in
+  the signature, so arguments are named at the call. `processPayment` keeps the
+  positional signature the brief gives it.
+- A condition with four or more clauses gets a name of its own.
 - A fixed set of values is declared once as a constant object. String values
   are not repeated across the code.
 - Commits follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/).
